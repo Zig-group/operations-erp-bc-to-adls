@@ -120,6 +120,27 @@ jobs:
       version: 8.x
       installationPath: $(Agent.ToolsDirectory)/dotnet
 
+  - task: UseDotNet@2
+    # altool.exe (used to generate OfferingAppConfig.json from the .app manifest) requires the .NET 10 runtime
+    displayName: 'Use .NET 10 runtime (altool.exe)'
+    inputs:
+      packageType: runtime
+      version: 10.x
+      installationPath: $(Agent.ToolsDirectory)/dotnet
+
+  - powershell: |
+      $installScript = Join-Path $env:TEMP 'dotnet-install.ps1'
+      Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $installScript -UseBasicParsing
+      & $installScript -Channel 10.0 -Runtime aspnetcore -InstallDir '$(Agent.ToolsDirectory)/dotnet'
+    displayName: 'Use .NET 10 ASP.NET Core runtime (altool.exe)'
+
+  - task: PowerShell@2
+    displayName: 'Install pinned ALTool'
+    inputs:
+      targetType: filePath
+      filePath: '$(ERPBuildsLocalPath)\common\Install-cdsaALTool.ps1'
+      pwsh: true
+
   - task: AzurePowerShell@4
     displayName: 'Build and sign the apps'
     inputs:
