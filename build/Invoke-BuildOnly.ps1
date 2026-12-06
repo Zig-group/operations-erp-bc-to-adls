@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory = $false)][boolean] $SignApp = [System.Convert]::ToBoolean($env:SIGNAPP),
     [Parameter(Mandatory = $false)][string] $AppSourceConfigPath = $ENV:APPSOURCECONFIGPATH,
     [Parameter(Mandatory = $false)][string] $AppSourceConfigOutputPath = $ENV:APPSOURCECONFIGOUTPUTPATH,
+    [Parameter(Mandatory = $false)][string] $AlToolPath = $env:ALTOOLPATH,
     # Static parameters
     [Parameter(Mandatory = $false)][string] $SecretKeyVaultName = "DE-KeyVault-OAuth",
     [Parameter(Mandatory = $false)][string] $CertificateKeyVaultSecretName = "CodeSign",
@@ -73,10 +74,22 @@ Publish-NavContainerApp -Container $ContainerName `
 
 New-cdsaAzureDevOpsSection -Message "Create AppSource config file"
 if ($AppSourceConfigPath) {
-    New-cdsaAppSourceConfig -Container $ContainerName `
+    # Read the app info from the .app manifest (altool) instead of the container: the container lookup
+    # returns no apps on BC29 (PS7 remote session), which produced an empty OfferingAppConfig.json.
+    $null = New-cdsaAppSourceConfig -AppFilePath $TargetAppFile `
+        -AlToolPath $AlToolPath `
         -AppSourceConfigPath $AppSourceConfigPath `
         -OutputPath $AppSourceConfigOutputPath `
         -Verbose
+
+    $OfferingAppConfig = Get-Content -LiteralPath $AppSourceConfigOutputPath -Raw | ConvertFrom-Json
+    foreach ($OfferingApp in @($OfferingAppConfig.offeringApps)) {
+        if ([string]::IsNullOrWhiteSpace($OfferingApp.name) -or
+            [string]::IsNullOrWhiteSpace($OfferingApp.publisher) -or
+            $OfferingApp.version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+            throw "Invalid OfferingAppConfig for offering '$($OfferingApp.offeringId)': name='$($OfferingApp.name)', publisher='$($OfferingApp.publisher)', version='$($OfferingApp.version)'."
+        }
+    }
 }
 
 $AppPackageName = Split-Path $TargetAppFile -Leaf
