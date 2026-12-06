@@ -596,6 +596,133 @@ codeunit 85571 "ADLSE Session Manager Tests"
         LibraryAssert.IsFalse(ADLSERun.AnyRunInProcess(), 'No run should be in process after the export ended');
     end;
 
+    [Test]
+    procedure TestExportStartingRun_KeepsExportInProcessUntilEnded()
+    var
+        ADLSERun: Record "ADLSE Run";
+        RunID: Integer;
+    begin
+        // [SCENARIO] While a background session starts the table exports, the export is reported as in process
+        // [GIVEN] No run is in process
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        ADLSERun.CancelAllRuns();
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+
+        // [WHEN] The run of the starting export is registered
+        RunID := ADLSERun.RegisterExportStarting();
+
+        // [THEN] A run is in process, until the run of the starting export is ended, which removes it
+        LibraryAssert.IsTrue(ADLSERun.AnyRunInProcess(), 'The starting export should be in process');
+        LibraryAssert.AreEqual(RunID, ADLSERun.FindExportStartingRun(), 'The run of the starting export should be found');
+        ADLSERun.EndExportStarting(RunID);
+        LibraryAssert.IsFalse(ADLSERun.AnyRunInProcess(), 'No run should be in process after the export has started');
+        LibraryAssert.IsFalse(ADLSERun.Get(RunID), 'The run of the starting export should be removed');
+    end;
+
+    [Test]
+    procedure TestFailExportStarting_KeepsErrorForCaller()
+    var
+        ADLSERun: Record "ADLSE Run";
+        RunID: Integer;
+    begin
+        // [SCENARIO] An error while starting the table exports is kept on the run of the starting export
+        // [GIVEN] The run of a starting export
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+        RunID := ADLSERun.RegisterExportStarting();
+
+        // [WHEN] Starting the table exports fails
+        ADLSERun.FailExportStarting(RunID, 'Some error');
+
+        // [THEN] The run is failed with the error, and ending it afterwards does not remove it
+        VerifyLastRun(ADLSERun.GetExportStartingTableID(), "ADLSE Run State"::Failed, 'Some error');
+        ADLSERun.EndExportStarting(RunID);
+        LibraryAssert.IsTrue(ADLSERun.Get(RunID), 'A failed run of the starting export should be kept');
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+    end;
+
+    [Test]
+    procedure TestCancelOrphanedExportStartingRuns_FailsRunInProcess()
+    var
+        ADLSERun: Record "ADLSE Run";
+    begin
+        // [SCENARIO] The run of a starting export that was left in process does not block new exports
+        // [GIVEN] The run of a starting export whose session ended abnormally
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        ADLSERun.CancelAllRuns();
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+        ADLSERun.RegisterExportStarting();
+
+        // [WHEN] The orphaned runs of starting exports are cancelled
+        ADLSERun.CancelOrphanedExportStartingRuns();
+
+        // [THEN] The run is failed and no run is in process anymore
+        VerifyLastRun(ADLSERun.GetExportStartingTableID(), "ADLSE Run State"::Failed, '');
+        LibraryAssert.IsFalse(ADLSERun.AnyRunInProcess(), 'No run should be in process');
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+    end;
+
+    [Test]
+    procedure TestCancelExpiredRuns_KeepsExportStartingRunAndReservation()
+    var
+        ADLSERun: Record "ADLSE Run";
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        RunID: Integer;
+    begin
+        // [SCENARIO] Failing expired runs neither fails the run of a starting export nor removes the export reservation
+        // [GIVEN] The run of a starting export started 26 hours ago, and an export reservation
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+        RunID := ADLSERun.RegisterExportStarting();
+        ADLSERun.Get(RunID);
+        ADLSERun.Started := CurrentDateTime() - 26 * 60 * 60 * 1000;
+        ADLSERun.Modify(false);
+        InsertInactiveSession(ADLSECurrentSession.GetExportReservationTableID());
+
+        // [WHEN] The expired runs are cancelled
+        ADLSERun.CancelExpiredRuns();
+
+        // [THEN] The run of the starting export stays in process and the reservation is kept
+        VerifyLastRun(ADLSERun.GetExportStartingTableID(), "ADLSE Run State"::InProcess, '');
+        LibraryAssert.IsTrue(ADLSECurrentSession.Get(ADLSECurrentSession.GetExportReservationTableID(), CompanyName()), 'The export reservation should be kept');
+        ADLSECurrentSession.Delete(false);
+        DeleteRuns(ADLSERun.GetExportStartingTableID());
+    end;
+
+    [Test]
+    procedure TestTakeOverExportReservation_OnlyTheReservationHandedOver()
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        HandedOverReservation: Record "ADLSE Current Session";
+    begin
+        // [SCENARIO] A background session takes over only the export reservation that was handed over to it
+        // [GIVEN] An export reservation of another session, which is handed over
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        InsertInactiveSession(ADLSECurrentSession.GetExportReservationTableID());
+        HandedOverReservation.Get(ADLSECurrentSession.GetExportReservationTableID(), CompanyName());
+
+        // [WHEN] The reservation was replaced meanwhile, e.g. because the export was stopped and started again
+        ADLSECurrentSession.Get(ADLSECurrentSession.GetExportReservationTableID(), CompanyName());
+        ADLSECurrentSession.Delete(false);
+        InsertInactiveSession(ADLSECurrentSession.GetExportReservationTableID());
+
+        // [THEN] The reservation is not taken over
+        LibraryAssert.IsFalse(ADLSECurrentSession.TakeOverExportReservation(HandedOverReservation), 'A replaced reservation should not be taken over');
+
+        // [WHEN] The reservation that is in place is handed over
+        HandedOverReservation.Get(ADLSECurrentSession.GetExportReservationTableID(), CompanyName());
+
+        // [THEN] It is taken over by the current session
+        LibraryAssert.IsTrue(ADLSECurrentSession.TakeOverExportReservation(HandedOverReservation), 'The reservation handed over should be taken over');
+        LibraryAssert.IsTrue(ADLSECurrentSession.IsExportReservedByCurrentSession(), 'The current session should hold the reservation');
+        ADLSECurrentSession.ReleaseExport();
+    end;
+
     local procedure InsertInactiveSession(TableID: Integer)
     var
         ADLSECurrentSession: Record "ADLSE Current Session";

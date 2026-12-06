@@ -84,7 +84,10 @@ page 11007163 "ADLSE Run"
     var
         ADLSEUtil: Codeunit "ADLSE Util";
     begin
-        NameOfTable := ADLSEUtil.GetTableCaption(Rec."Table ID");
+        if Rec."Table ID" = Rec.GetExportStartingTableID() then
+            NameOfTable := ExportStartingLbl
+        else
+            NameOfTable := ADLSEUtil.GetTableCaption(Rec."Table ID");
         LogsFound := true;
     end;
 
@@ -92,6 +95,7 @@ page 11007163 "ADLSE Run"
         NameOfTable: Text;
         DisplayLogsForGivenTable: Boolean;
         LogsFound: Boolean;
+        ExportStartingLbl: Label 'Starting the table exports';
 
 
     internal procedure SetDisplayForTable(TableID: Integer)

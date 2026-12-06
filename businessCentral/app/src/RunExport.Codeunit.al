@@ -15,12 +15,22 @@ codeunit 11007455 "ADLSE Run Export"
     var
         ADLSEExecution: Codeunit "ADLSE Execution";
     begin
+        ADLSEExecution.SetExportStartingRunID(ExportStartingRunID);
         StartedCount := ADLSEExecution.RunExport(Rec, FailedToStartCount);
     end;
 
     var
         StartedCount: Integer;
         FailedToStartCount: Integer;
+        ExportStartingRunID: Integer;
+
+    /// <summary>
+    /// Sets the run of the starting export that is kept up to date while the table exports are started.
+    /// </summary>
+    procedure SetExportStartingRunID(RunID: Integer)
+    begin
+        ExportStartingRunID := RunID;
+    end;
 
     procedure GetStartedCount(): Integer
     begin

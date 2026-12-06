@@ -196,6 +196,30 @@ table 11007160 "ADLSE Current Session"
         exit(0);
     end;
 
+    /// <summary>
+    /// Takes the export reservation of the current company over for the current session, from the session that
+    /// handed it over. Commit to make the take-over visible.
+    /// </summary>
+    /// <returns>False when the reservation is no longer the one handed over, e.g. because the export was stopped.</returns>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rm')]
+    internal procedure TakeOverExportReservation(HandedOverReservation: Record "ADLSE Current Session"): Boolean
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+    begin
+        ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
+        if not ADLSECurrentSession.Get(GetExportReservationTableID(), CompanyName()) then
+            exit(false);
+        if (ADLSECurrentSession.SystemId <> HandedOverReservation.SystemId) or
+           (ADLSECurrentSession."Session ID" <> HandedOverReservation."Session ID") or
+           (ADLSECurrentSession."Session Unique ID" <> HandedOverReservation."Session Unique ID")
+        then
+            exit(false);
+
+        ADLSECurrentSession."Session ID" := SessionId();
+        ADLSECurrentSession."Session Unique ID" := GetActiveSessionIDForSession(SessionId());
+        exit(ADLSECurrentSession.Modify(false));
+    end;
+
     /// <summary>Checks whether the current session still holds the export reservation of the current company.</summary>
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'r')]
     internal procedure IsExportReservedByCurrentSession(): Boolean
@@ -254,6 +278,7 @@ table 11007160 "ADLSE Current Session"
             exit(true);
         // The active sessions do not reliably include a web service session that is still running, e.g. one handled by
         // another server instance. Starting an export takes seconds, so a recent export reservation is still in use.
+        // A reservation that was handed over to a background session counts from the moment it was taken over.
         exit(IsRecentExportReservation());
     end;
 
@@ -264,7 +289,7 @@ table 11007160 "ADLSE Current Session"
         if Rec."Table ID" <> GetExportReservationTableID() then
             exit(false);
         ReservationValidityMs := 15 * 60 * 1000;
-        exit((CurrentDateTime() - Rec.SystemCreatedAt) < ReservationValidityMs);
+        exit((CurrentDateTime() - Rec.SystemModifiedAt) < ReservationValidityMs);
     end;
 
     local procedure IsListedAsActiveSession(): Boolean

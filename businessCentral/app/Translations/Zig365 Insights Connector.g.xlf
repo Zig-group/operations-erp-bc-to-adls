@@ -368,10 +368,20 @@
           <note from="Developer" annotates="general" priority="2">%1: New status</note>
           <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Run - NamedType CouldNotUpdateExportRunStatusErr</note>
         </trans-unit>
+        <trans-unit id="Table 938701546 - NamedType 3940515953" size-unit="char" translate="yes" xml:space="preserve">
+          <source>The export did not finish within the timeout of the export session, so it was stopped. The table is exported again with the next export.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Run - NamedType ExportExceededSessionTimeoutErr</note>
+        </trans-unit>
         <trans-unit id="Table 938701546 - NamedType 928042365" size-unit="char" translate="yes" xml:space="preserve">
           <source>No export process running for table.</source>
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Run - NamedType ExportRunNotFoundErr</note>
+        </trans-unit>
+        <trans-unit id="Table 938701546 - NamedType 3263783174" size-unit="char" translate="yes" xml:space="preserve">
+          <source>The session that started the table exports ended before it finished. The tables it did not start are included in the next export.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Run - NamedType ExportStartingAbortedErr</note>
         </trans-unit>
         <trans-unit id="Table 938701546 - NamedType 2617401609" size-unit="char" translate="yes" xml:space="preserve">
           <source>Export stopped as session was cancelled. Please check state of the export on the data lake before enabling this.</source>
@@ -472,6 +482,11 @@
           <source>Schema already exported. Please perform the action "clear schema export date" before changing the schema.</source>
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Setup - NamedType SchemaAlreadyExportedErr</note>
+        </trans-unit>
+        <trans-unit id="Table 4249570476 - NamedType 3010381765" size-unit="char" translate="yes" xml:space="preserve">
+          <source>Soft delete is only supported for the Microsoft Fabric - Open Mirroring storage type.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Setup - NamedType SoftDeleteOnlyOpenMirroringErr</note>
         </trans-unit>
         <trans-unit id="Table 4249570476 - NamedType 2352920294" size-unit="char" translate="yes" xml:space="preserve">
           <source>The workspace is in an incorrect format. Please only use abcdefghijklmnopqrstuvwxyz1234567890_ or a valid GUID</source>
@@ -647,6 +662,16 @@
           <source>Skip row version sorting</source>
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Setup - Field Skip Timestamp Sorting On Recs - Property Caption</note>
+        </trans-unit>
+        <trans-unit id="Table 4249570476 - Field 4025150774 - Property 1295455071" size-unit="char" translate="yes" xml:space="preserve">
+          <source>Specifies that deleted records are exported to Microsoft Fabric Open Mirroring as an upsert carrying a filled $SystemDeleted timestamp column, instead of a hard delete. This keeps the deleted row in the mirrored table so downstream consumers (e.g. a data warehouse) can detect the deletion. Only applies to the Microsoft Fabric - Open Mirroring storage type. Changing this alters the exported table schema, so the affected tables must be reset and re-mirrored.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Setup - Field Soft Delete Open Mirroring - Property ToolTip</note>
+        </trans-unit>
+        <trans-unit id="Table 4249570476 - Field 4025150774 - Property 2879900210" size-unit="char" translate="yes" xml:space="preserve">
+          <source>Soft delete (Open Mirroring)</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Setup - Field Soft Delete Open Mirroring - Property Caption</note>
         </trans-unit>
         <trans-unit id="Table 4249570476 - Field 613473307 - Property 1295455071" size-unit="char" translate="yes" xml:space="preserve">
           <source>Specifies the type of storage type to use.</source>
@@ -1047,6 +1072,11 @@
           <source>The export could not be started for this table. It is exported again with the next export. Error: %1</source>
           <note from="Developer" annotates="general" priority="2">%1 = error text</note>
           <note from="Xliff Generator" annotates="general" priority="3">Codeunit ADLSE Execution - NamedType CouldNotStartExportErr</note>
+        </trans-unit>
+        <trans-unit id="Codeunit 1271087839 - NamedType 3315556997" size-unit="char" translate="yes" xml:space="preserve">
+          <source>The export could not be started, as no background session could be started for it. Please try again later.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Codeunit ADLSE Execution - NamedType CouldNotStartExportSessionErr</note>
         </trans-unit>
         <trans-unit id="Codeunit 1271087839 - NamedType 2024429612" size-unit="char" translate="yes" xml:space="preserve">
           <source>An export is already running for this company. Please wait for it to finish before starting a new export.</source>
@@ -1582,6 +1612,11 @@
           <source>Execution logs for exports to Azure Data Lake Storage</source>
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Page ADLSE Run - Property Caption</note>
+        </trans-unit>
+        <trans-unit id="Page 938701546 - NamedType 873639426" size-unit="char" translate="yes" xml:space="preserve">
+          <source>Starting the table exports</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Page ADLSE Run - NamedType ExportStartingLbl</note>
         </trans-unit>
         <trans-unit id="Page 938701546 - Control 1637095154 - Property 1295455071" size-unit="char" translate="yes" xml:space="preserve">
           <source>Specifies how long export has run.</source>
