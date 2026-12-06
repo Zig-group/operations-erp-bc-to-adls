@@ -118,6 +118,11 @@
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Current Session - Field Company Name - Property Caption</note>
         </trans-unit>
+        <trans-unit id="Table 4003818636 - Field 3905752819 - Property 2879900210" size-unit="char" translate="yes" xml:space="preserve">
+          <source>Refreshed at</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Table ADLSE Current Session - Field Refreshed At - Property Caption</note>
+        </trans-unit>
         <trans-unit id="Table 4003818636 - Field 1829104285 - Property 2879900210" size-unit="char" translate="yes" xml:space="preserve">
           <source>Session ID</source>
           <note from="Developer" annotates="general" priority="2"></note>
