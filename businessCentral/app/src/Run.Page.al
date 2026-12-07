@@ -75,6 +75,14 @@ page 11007163 "ADLSE Run"
         Rec.SetAscending(Started, false); // the last log at the top
     end;
 
+    trigger OnOpenPage()
+    begin
+        // The run of a starting export only lets API clients wait for the whole export, and would confuse users.
+        Rec.FilterGroup(2);
+        Rec.SetFilter("Table ID", '<>%1', Rec.GetExportStartingTableID());
+        Rec.FilterGroup(0);
+    end;
+
     procedure SetCompanyName(parCompanyName: Text)
     begin
         Rec.SetRange("Company Name", parCompanyName);
@@ -84,10 +92,7 @@ page 11007163 "ADLSE Run"
     var
         ADLSEUtil: Codeunit "ADLSE Util";
     begin
-        if Rec."Table ID" = Rec.GetExportStartingTableID() then
-            NameOfTable := ExportStartingLbl
-        else
-            NameOfTable := ADLSEUtil.GetTableCaption(Rec."Table ID");
+        NameOfTable := ADLSEUtil.GetTableCaption(Rec."Table ID");
         LogsFound := true;
     end;
 
@@ -95,7 +100,6 @@ page 11007163 "ADLSE Run"
         NameOfTable: Text;
         DisplayLogsForGivenTable: Boolean;
         LogsFound: Boolean;
-        ExportStartingLbl: Label 'Starting the table exports';
 
 
     internal procedure SetDisplayForTable(TableID: Integer)

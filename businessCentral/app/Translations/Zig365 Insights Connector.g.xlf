@@ -1618,11 +1618,6 @@
           <note from="Developer" annotates="general" priority="2"></note>
           <note from="Xliff Generator" annotates="general" priority="3">Page ADLSE Run - Property Caption</note>
         </trans-unit>
-        <trans-unit id="Page 938701546 - NamedType 873639426" size-unit="char" translate="yes" xml:space="preserve">
-          <source>Starting the table exports</source>
-          <note from="Developer" annotates="general" priority="2"></note>
-          <note from="Xliff Generator" annotates="general" priority="3">Page ADLSE Run - NamedType ExportStartingLbl</note>
-        </trans-unit>
         <trans-unit id="Page 938701546 - Control 1637095154 - Property 1295455071" size-unit="char" translate="yes" xml:space="preserve">
           <source>Specifies how long export has run.</source>
           <note from="Developer" annotates="general" priority="2"></note>
