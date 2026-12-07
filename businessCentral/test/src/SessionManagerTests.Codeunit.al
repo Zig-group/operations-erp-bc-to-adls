@@ -762,9 +762,10 @@ codeunit 85571 "ADLSE Session Manager Tests"
         RunID: Integer;
     begin
         // [SCENARIO] An error after the reservation was taken over fails the run of the starting export and releases the reservation
-        // [GIVEN] No setup, which makes the export fail, an export reservation handed over by another session, and the run of the starting export
+        // [GIVEN] A setup without an exported schema, which makes the export fail, an export reservation handed over by another session, and the run of the starting export
         Initialize();
         ADLSELibrarybc2adls.CleanUp();
+        ADLSELibrarybc2adls.CreateAdlseSetup("Storage Type"::"Azure Data Lake");
         DeleteRuns(ADLSERun.GetExportStartingTableID());
         InsertInactiveSession(ADLSECurrentSession.GetExportReservationTableID());
         HandedOverReservation.Get(ADLSECurrentSession.GetExportReservationTableID(), CompanyName());

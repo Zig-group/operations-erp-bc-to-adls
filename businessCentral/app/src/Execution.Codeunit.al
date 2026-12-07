@@ -107,17 +107,18 @@ codeunit 11007167 "ADLSE Execution"
         if not ReserveExport(true, ReservationId) then
             exit;
 
-        RunID := ADLSERun.RegisterExportStarting();
         // Read by SystemId, as the export may have been stopped and reserved by another export since it was reserved.
-        // The error then also undoes the run of the starting export. The lock makes a stop wait until both are committed.
+        // The lock makes a stop wait until the reservation and the run are committed. Like a stop, lock the
+        // reservation before the runs, so that both cannot wait for each other.
         ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
         if not ADLSECurrentSession.GetBySystemId(ReservationId) then
             Error(ExportAlreadyRunningErr);
+        RunID := ADLSERun.RegisterExportStarting();
         Commit(); // the background session takes over the reservation and the run
 
         if not Session.StartSession(DispatcherSessionID, Codeunit::"ADLSE Export Dispatcher", CompanyName(), ADLSECurrentSession, ADLSESessionManager.GetExportSessionTimeout()) then begin
-            ADLSERun.EndExportStarting(RunID);
             ADLSECurrentSession.ReleaseExport();
+            ADLSERun.EndExportStarting(RunID);
             Commit();
             ADLSESessionManager.EnsurePendingQueueProcessing();
             Commit();
@@ -158,14 +159,19 @@ codeunit 11007167 "ADLSE Execution"
 
         ADLSERunExport.SetExportStartingRunID(RunID);
         ExportSucceeded := ADLSERunExport.Run(ADLSETable);
-        if ExportSucceeded then
-            // Every started or queued table has a run in process by now.
-            ADLSERun.EndExportStarting(RunID)
-        else begin
+        if not ExportSucceeded then begin
             ErrorText := GetLastErrorText();
             CustomDimensions.Add('Error text', ErrorText);
             CustomDimensions.Add('Error stack', GetLastErrorCallStack());
             ReleaseSyncCompaniesSession();
+        end;
+        // Like a stop, change the reservation before the runs, so that both cannot wait for each other.
+        // Both changes are committed together by FinishExport.
+        ADLSECurrentSession.ReleaseExport();
+        if ExportSucceeded then
+            // Every started or queued table has a run in process by now.
+            ADLSERun.EndExportStarting(RunID)
+        else begin
             ADLSERun.FailExportStarting(RunID, ErrorText);
             Log('ADLSE-065', 'The export failed while the table exports were being started in the background.', Verbosity::Error, CustomDimensions);
         end;
