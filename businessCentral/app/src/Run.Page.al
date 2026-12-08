@@ -75,6 +75,14 @@ page 11007163 "ADLSE Run"
         Rec.SetAscending(Started, false); // the last log at the top
     end;
 
+    trigger OnOpenPage()
+    begin
+        // The run of a starting export only lets API clients wait for the whole export, and would confuse users.
+        Rec.FilterGroup(2);
+        Rec.SetFilter("Table ID", '<>%1', Rec.GetExportStartingTableID());
+        Rec.FilterGroup(0);
+    end;
+
     procedure SetCompanyName(parCompanyName: Text)
     begin
         Rec.SetRange("Company Name", parCompanyName);

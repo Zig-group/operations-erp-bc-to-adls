@@ -62,7 +62,7 @@ page 11007166 "ADLSE Setup API v12"
     var
         ADLSEExecution: Codeunit "ADLSE Execution";
     begin
-        ADLSEExecution.StartExport();
+        ADLSEExecution.StartExportInBackground();
         SetActionResponse(ActionContext, Rec."SystemId");
     end;
 

@@ -87,6 +87,7 @@ table 11007166 "ADLSE Run"
         ExportStoppedDueToCancelledSessionTxt: Label 'Export stopped as session was cancelled. Please check state of the export on the data lake before enabling this.';
         ExportExceededSessionTimeoutErr: Label 'The export did not finish within the timeout of the export session, so it was stopped. The table is exported again with the next export.';
         CouldNotUpdateExportRunStatusErr: Label 'Could not update the status of the export run for table to %1.', Comment = '%1: New status';
+        ExportStartingAbortedErr: Label 'The session that started the table exports ended before it finished. The tables it did not start are included in the next export.';
 
     procedure GetLastRunDetails(TableID: Integer; var Status: Enum "ADLSE Run State"; var StartedTime: DateTime; var ErrorIfAny: Text[2048])
     begin
@@ -194,6 +195,8 @@ table 11007166 "ADLSE Run"
     begin
         Rec.Reset();
         Rec.SetRange("Company Name", CompanyName());
+        // The run of a starting export is no table export, and its session entry is the export reservation.
+        Rec.SetFilter("Table ID", '<>%1', GetExportStartingTableID());
         Rec.SetRange(State, "ADLSE Run State"::InProcess);
         Rec.SetFilter(Started, '<%1', CurrentDateTime() - ADLSESessionManager.GetExportSessionTimeout() - GetExpiryMargin());
         if Rec.FindSet(false) then
@@ -215,6 +218,110 @@ table 11007166 "ADLSE Run"
                 CustomDimensions.Add('Run started', Format(ADLSERun.Started, 0, 9));
                 ADLSEExecution.Log('ADLSE-061', 'Failed an export run that did not finish within the session timeout.', Verbosity::Warning, CustomDimensions);
             until Rec.Next() = 0;
+    end;
+
+    /// <summary>
+    /// The run of a starting export is registered for table ID 0, which is never exported.
+    /// </summary>
+    procedure GetExportStartingTableID(): Integer
+    begin
+        exit(0);
+    end;
+
+    /// <summary>
+    /// Registers the run that shows the export as in process while a background session starts the table exports,
+    /// so that a client polling for runs in process keeps waiting until every table has a run of its own.
+    /// </summary>
+    /// <returns>The ID of the registered run.</returns>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'i')]
+    procedure RegisterExportStarting(): Integer
+    begin
+        InitNewRun(GetExportStartingTableID());
+        Rec.State := "ADLSE Run State"::InProcess;
+        Rec.Insert(true);
+        exit(Rec.ID);
+    end;
+
+    /// <summary>Finds the run of the starting export of the current company that is in process.</summary>
+    /// <returns>The ID of the run, or 0 when no such run is in process.</returns>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'r')]
+    procedure FindExportStartingRun(): Integer
+    begin
+        if FindLastRun(GetExportStartingTableID()) then
+            if Rec.State = "ADLSE Run State"::InProcess then
+                exit(Rec.ID);
+    end;
+
+    /// <summary>
+    /// Refreshes the start time of the run of a starting export, so that it keeps matching a client
+    /// that polls for the runs started since it requested the export.
+    /// </summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'rm')]
+    procedure RefreshExportStarting(RunID: Integer)
+    begin
+        if not GetExportStartingRunInProcess(RunID) then
+            exit;
+        Rec.Started := CurrentDateTime();
+        Rec.Modify(true);
+    end;
+
+    /// <summary>Removes the run of a starting export once the runs of all tables have been registered.</summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'rd')]
+    procedure EndExportStarting(RunID: Integer)
+    begin
+        if GetExportStartingRunInProcess(RunID) then
+            Rec.Delete(true);
+    end;
+
+    /// <summary>Marks the run of a starting export as failed, so that the error is visible to the caller.</summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'rm')]
+    procedure FailExportStarting(RunID: Integer; ErrorText: Text)
+    begin
+        if not GetExportStartingRunInProcess(RunID) then
+            exit;
+        Rec.State := "ADLSE Run State"::Failed;
+        Rec.Error := CopyStr(ErrorText, 1, MaxStrLen(Rec.Error));
+        Rec.Ended := CurrentDateTime();
+        Rec.Modify(true);
+    end;
+
+    /// <summary>
+    /// Fails the runs of a starting export of the current company that are still in process. To be called only by
+    /// the session that holds the export reservation: no background session is starting an export then, so such a
+    /// run was left by a session that ended abnormally, and would otherwise block every new export.
+    /// </summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE run", 'rm')]
+    procedure CancelOrphanedExportStartingRuns()
+    var
+        ADLSERun: Record "ADLSE Run";
+        ADLSEExecution: Codeunit "ADLSE Execution";
+        CustomDimensions: Dictionary of [Text, Text];
+    begin
+        Rec.Reset();
+        Rec.SetRange("Company Name", CompanyName());
+        Rec.SetRange("Table ID", GetExportStartingTableID());
+        Rec.SetRange(State, "ADLSE Run State"::InProcess);
+        if Rec.FindSet(false) then
+            repeat
+                ADLSERun := Rec;
+                ADLSERun.State := "ADLSE Run State"::Failed;
+                ADLSERun.Error := ExportStartingAbortedErr;
+                ADLSERun.Ended := CurrentDateTime();
+                ADLSERun.Modify(true);
+
+                Clear(CustomDimensions);
+                CustomDimensions.Add('Run started', Format(ADLSERun.Started, 0, 9));
+                ADLSEExecution.Log('ADLSE-066', 'Failed the run of a starting export that was left in process.', Verbosity::Warning, CustomDimensions);
+            until Rec.Next() = 0;
+    end;
+
+    local procedure GetExportStartingRunInProcess(RunID: Integer): Boolean
+    begin
+        if RunID = 0 then
+            exit(false);
+        if not Rec.Get(RunID) then
+            exit(false);
+        exit((Rec."Table ID" = GetExportStartingTableID()) and (Rec.State = "ADLSE Run State"::InProcess));
     end;
 
     local procedure GetExpiryMargin(): Duration

@@ -19,11 +19,14 @@ codeunit 11007167 "ADLSE Execution"
 
     var
         EmitTelemetry: Boolean;
+        ExportStartingRunID: Integer;
+        ExportRefreshedAt: DateTime;
         ExportStartedTxt: Label 'Data export started for %1 out of %2 tables. Please refresh this page to see the latest export state for the tables. Only those tables that either have had changes since the last export or failed to export last time have been included. The tables for which the exports could not be started have been queued up for later.', Comment = '%1 = number of tables to start the export for. %2 = total number of tables enabled for export.';
         SuccessfulStopMsg: Label 'The export process was stopped successfully.';
         ClearSchemaExportedOnMsg: Label 'The schema export date has been cleared.';
         ExportAlreadyRunningErr: Label 'An export is already running for this company. Please wait for it to finish before starting a new export.';
         CouldNotStartExportErr: Label 'The export could not be started for this table. It is exported again with the next export. Error: %1', Comment = '%1 = error text';
+        CouldNotStartExportSessionErr: Label 'The export could not be started, as no background session could be started for it. Please try again later.';
 
 
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Table", 'r')]
@@ -53,15 +56,12 @@ codeunit 11007167 "ADLSE Execution"
 
     local procedure StartExport(var AdlseTable: Record "ADLSE Table"; ErrorIfRunning: Boolean)
     var
-        ADLSECurrentSession: Record "ADLSE Current Session";
         ADLSERunExport: Codeunit "ADLSE Run Export";
-        ADLSESessionManager: Codeunit "ADLSE Session Manager";
-        ADLSEExecute: Codeunit "ADLSE Execute";
-        ADLSEUtil: Codeunit "ADLSE Util";
+        ReservationId: Guid;
         ExportSucceeded: Boolean;
         ErrorText: Text;
     begin
-        if not ReserveExport(ErrorIfRunning) then
+        if not ReserveExport(ErrorIfRunning, ReservationId) then
             exit;
 
         // Run the export in isolation, so that the reservation is also released when it fails.
@@ -71,6 +71,121 @@ codeunit 11007167 "ADLSE Execution"
             ReleaseSyncCompaniesSession();
         end;
 
+        FinishExport(AdlseTable, ADLSERunExport, ExportSucceeded);
+
+        if not ExportSucceeded then
+            Error(ErrorText);
+    end;
+
+    /// <summary>
+    /// Starts the export of all enabled tables in a background session, and returns as soon as that session has been
+    /// started. Checking every table for changes can take minutes, which exceeds the time a web service client waits.
+    /// The setup, the storage and a running export are still checked here, so that these errors reach the caller.
+    /// Until the background session has registered a run for every table it starts, a run for table ID 0 is in
+    /// process, so that a client that polls for runs in process waits for the whole export.
+    /// </summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Setup", 'r')]
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rimd')]
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Run", 'rimd')]
+    internal procedure StartExportInBackground()
+    var
+        ADLSESetupRec: Record "ADLSE Setup";
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        ADLSERun: Record "ADLSE Run";
+        ADLSESetup: Codeunit "ADLSE Setup";
+        ADLSECommunication: Codeunit "ADLSE Communication";
+        ADLSESessionManager: Codeunit "ADLSE Session Manager";
+        CustomDimensions: Dictionary of [Text, Text];
+        ReservationId: Guid;
+        DispatcherSessionID: Integer;
+        RunID: Integer;
+    begin
+        ADLSESetup.CheckSetup(ADLSESetupRec);
+        if ADLSESetupRec.GetStorageType() = ADLSESetupRec."Storage Type"::"Azure Data Lake" then //Because Fabric doesn't have do create a container
+            ADLSECommunication.SetupBlobStorage();
+
+        if not ReserveExport(true, ReservationId) then
+            exit;
+
+        // Read by SystemId, as the export may have been stopped and reserved by another export since it was reserved.
+        // The lock makes a stop wait until the reservation and the run are committed. Like a stop, lock the
+        // reservation before the runs, so that both cannot wait for each other.
+        ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
+        if not ADLSECurrentSession.GetBySystemId(ReservationId) then
+            Error(ExportAlreadyRunningErr);
+        RunID := ADLSERun.RegisterExportStarting();
+        Commit(); // the background session takes over the reservation and the run
+
+        if not Session.StartSession(DispatcherSessionID, Codeunit::"ADLSE Export Dispatcher", CompanyName(), ADLSECurrentSession, ADLSESessionManager.GetExportSessionTimeout()) then begin
+            ADLSECurrentSession.ReleaseExport();
+            ADLSERun.EndExportStarting(RunID);
+            Commit();
+            ADLSESessionManager.EnsurePendingQueueProcessing();
+            Commit();
+            CustomDimensions.Add('Error text', GetLastErrorText());
+            Log('ADLSE-064', 'The export was not started, as the background session that starts the table exports could not be started.', Verbosity::Error, CustomDimensions);
+            Error(CouldNotStartExportSessionErr);
+        end;
+
+        if ADLSESetupRec."Emit telemetry" then begin
+            CustomDimensions.Add('Dispatcher session ID', Format(DispatcherSessionID));
+            Log('ADLSE-062', 'The export was handed over to a background session that starts the table exports.', Verbosity::Normal, CustomDimensions);
+        end;
+    end;
+
+    /// <summary>
+    /// Starts the export of all enabled tables in the background session started by StartExportInBackground.
+    /// </summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rmd')]
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Run", 'rmd')]
+    internal procedure RunDispatchedExport(HandedOverReservation: Record "ADLSE Current Session")
+    var
+        ADLSETable: Record "ADLSE Table";
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        ADLSERun: Record "ADLSE Run";
+        ADLSERunExport: Codeunit "ADLSE Run Export";
+        CustomDimensions: Dictionary of [Text, Text];
+        RunID: Integer;
+        ExportSucceeded: Boolean;
+        ErrorText: Text;
+    begin
+        if not ADLSECurrentSession.TakeOverExportReservation(HandedOverReservation) then begin
+            Commit();
+            Log('ADLSE-063', 'The background session did not start the table exports, as the export reservation was no longer the one handed over to it. The export was probably stopped meanwhile.', Verbosity::Warning);
+            exit;
+        end;
+        RunID := ADLSERun.FindExportStartingRun();
+        Commit(); // makes the take-over visible to other sessions
+
+        ADLSERunExport.SetExportStartingRunID(RunID);
+        ExportSucceeded := ADLSERunExport.Run(ADLSETable);
+        if not ExportSucceeded then begin
+            ErrorText := GetLastErrorText();
+            CustomDimensions.Add('Error text', ErrorText);
+            CustomDimensions.Add('Error stack', GetLastErrorCallStack());
+            ReleaseSyncCompaniesSession();
+        end;
+        // Like a stop, change the reservation before the runs, so that both cannot wait for each other.
+        // Both changes are committed together by FinishExport.
+        ADLSECurrentSession.ReleaseExport();
+        if ExportSucceeded then
+            // Every started or queued table has a run in process by now.
+            ADLSERun.EndExportStarting(RunID)
+        else begin
+            ADLSERun.FailExportStarting(RunID, ErrorText);
+            Log('ADLSE-065', 'The export failed while the table exports were being started in the background.', Verbosity::Error, CustomDimensions);
+        end;
+
+        FinishExport(ADLSETable, ADLSERunExport, ExportSucceeded);
+    end;
+
+    local procedure FinishExport(var AdlseTable: Record "ADLSE Table"; var ADLSERunExport: Codeunit "ADLSE Run Export"; ExportSucceeded: Boolean)
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        ADLSESessionManager: Codeunit "ADLSE Session Manager";
+        ADLSEExecute: Codeunit "ADLSE Execute";
+        ADLSEUtil: Codeunit "ADLSE Util";
+    begin
         ADLSECurrentSession.ReleaseExport();
         Commit();
 
@@ -79,9 +194,32 @@ codeunit 11007167 "ADLSE Execution"
         ADLSESessionManager.EnsurePendingQueueProcessing();
         if (ADLSERunExport.GetStartedCount() > 0) or (ADLSERunExport.GetFailedToStartCount() > 0) or not ExportSucceeded then
             ADLSEExecute.NotifyExportFinishedIfDone(AdlseTable, ADLSEUtil.GetTableCaption(AdlseTable."Table ID"));
+    end;
 
-        if not ExportSucceeded then
-            Error(ErrorText);
+    /// <summary>
+    /// Sets the run of the starting export that RunExport keeps refreshing while it starts the table exports.
+    /// </summary>
+    internal procedure SetExportStartingRunID(RunID: Integer)
+    begin
+        ExportStartingRunID := RunID;
+    end;
+
+    /// <summary>
+    /// Keeps the export reservation, and the run of a starting export, in use while the table exports are started.
+    /// Other sessions cannot always see whether this session is still active, e.g. when it runs on another server instance.
+    /// </summary>
+    local procedure RefreshExportInProgress()
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+        ADLSERun: Record "ADLSE Run";
+    begin
+        if ExportRefreshedAt <> 0DT then
+            if CurrentDateTime() - ExportRefreshedAt < 60 * 1000 then
+                exit;
+        ADLSECurrentSession.RefreshExportReservation();
+        if ExportStartingRunID <> 0 then
+            ADLSERun.RefreshExportStarting(ExportStartingRunID);
+        ExportRefreshedAt := CurrentDateTime();
     end;
 
     /// <summary>
@@ -117,7 +255,7 @@ codeunit 11007167 "ADLSE Execution"
             Commit(); // To make sure session is stored before starting exports
         end;
 
-        if ADLSESetupRec.GetStorageType() = ADLSESetupRec."Storage Type"::"Azure Data Lake" then //Because Fabric doesn't have do create a container
+        if (ExportStartingRunID = 0) and (ADLSESetupRec.GetStorageType() = ADLSESetupRec."Storage Type"::"Azure Data Lake") then //Because Fabric doesn't have do create a container. A dispatched export checked the storage before.
             ADLSECommunication.SetupBlobStorage();
 
         ADLSEExternalEvents.OnExport(ADLSESetupRec);
@@ -133,6 +271,7 @@ codeunit 11007167 "ADLSE Execution"
                 if not ADLSEField.IsEmpty() then begin
                     // Start each table in isolation, so that an error for one table (e.g. a lock timeout
                     // while checking for changes) neither aborts nor skips the export of the other tables.
+                    RefreshExportInProgress();
                     Commit();
                     // The export was stopped meanwhile, which removed the reservation of this session.
                     if not ADLSECurrentSession.IsExportReservedByCurrentSession() then begin
@@ -178,7 +317,7 @@ codeunit 11007167 "ADLSE Execution"
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rid')]
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Run", 'rm')]
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Pending Table", 'rd')]
-    local procedure ReserveExport(ErrorIfRunning: Boolean): Boolean
+    local procedure ReserveExport(ErrorIfRunning: Boolean; var ReservationId: Guid): Boolean
     var
         ADLSECurrentSession: Record "ADLSE Current Session";
         ADLSERun: Record "ADLSE Run";
@@ -187,12 +326,21 @@ codeunit 11007167 "ADLSE Execution"
         Reserved: Boolean;
         Reason: Text;
     begin
-        Reserved := ADLSECurrentSession.TryReserveExport();
+        Reserved := ADLSECurrentSession.TryReserveExport(ReservationId);
+        // A session never holds the reservation when it starts an export. A reservation that appears to be its own is
+        // held by a session with the same session ID on another server instance, so it must neither be used nor released.
+        if Reserved and IsNullGuid(ReservationId) then begin
+            Reserved := false;
+            Reason := 'The export is reserved by a session with the same session ID, probably on another server instance.';
+        end;
         // Checked after the reservation, so that no other export can start in between.
-        if not Reserved then
-            Reason := 'The export is reserved by another session.'
-        else begin
+        if not Reserved then begin
+            if Reason = '' then
+                Reason := 'The export is reserved by another session.';
+        end else begin
             ADLSERun.CancelExpiredRuns();
+            // Holding the reservation, no background session is starting an export.
+            ADLSERun.CancelOrphanedExportStartingRuns();
             if ADLSECurrentSession.AreAnySessionsActive() then
                 Reason := 'Export sessions of an earlier export are still active.'
             else

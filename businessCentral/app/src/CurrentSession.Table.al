@@ -30,6 +30,11 @@ table 11007160 "ADLSE Current Session"
             Editable = false;
             Caption = 'Session unique ID';
         }
+        field(4; "Refreshed At"; DateTime)
+        {
+            Editable = false;
+            Caption = 'Refreshed at';
+        }
         field(10; "Company Name"; Text[30])
         {
             Editable = false;
@@ -155,8 +160,23 @@ table 11007160 "ADLSE Current Session"
     [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rid')]
     procedure TryReserveExport(): Boolean
     var
+        InsertedReservationId: Guid;
+    begin
+        exit(TryReserveExport(InsertedReservationId));
+    end;
+
+    /// <summary>
+    /// Reserves the export of the current company for the current session, see TryReserveExport().
+    /// </summary>
+    /// <param name="InsertedReservationId">The SystemId of the reservation, when it was inserted by this call. Empty when
+    /// the reservation already appeared to be held by the current session. Session IDs are only unique per server instance,
+    /// so such a reservation may also be held by a session with the same ID on another server instance.</param>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rid')]
+    internal procedure TryReserveExport(var InsertedReservationId: Guid): Boolean
+    var
         ADLSECurrentSession: Record "ADLSE Current Session";
     begin
+        Clear(InsertedReservationId);
         ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
         if ADLSECurrentSession.Get(GetExportReservationTableID(), CompanyName()) then begin
             if ADLSECurrentSession.IsOwnedByCurrentSession() then
@@ -173,7 +193,29 @@ table 11007160 "ADLSE Current Session"
         ADLSECurrentSession."Session ID" := SessionId();
         ADLSECurrentSession."Session Unique ID" := GetActiveSessionIDForSession(SessionId());
         ADLSECurrentSession."Company Name" := CopyStr(CompanyName(), 1, MaxStrLen(ADLSECurrentSession."Company Name"));
-        exit(ADLSECurrentSession.Insert(false));
+        ADLSECurrentSession."Refreshed At" := CurrentDateTime();
+        if not ADLSECurrentSession.Insert(false) then
+            exit(false);
+        InsertedReservationId := ADLSECurrentSession.SystemId;
+        exit(true);
+    end;
+
+    /// <summary>
+    /// Keeps the export reservation of the current session in use for other sessions. These cannot always see whether
+    /// the session is still active, e.g. when it runs on another server instance. Commit to make the refresh visible.
+    /// </summary>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rm')]
+    internal procedure RefreshExportReservation()
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+    begin
+        ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
+        if not ADLSECurrentSession.Get(GetExportReservationTableID(), CompanyName()) then
+            exit;
+        if not ADLSECurrentSession.IsOwnedByCurrentSession() then
+            exit;
+        ADLSECurrentSession."Refreshed At" := CurrentDateTime();
+        ADLSECurrentSession.Modify(false);
     end;
 
     /// <summary>Releases the export reservation of the current company, when the current session holds it.</summary>
@@ -194,6 +236,31 @@ table 11007160 "ADLSE Current Session"
     procedure GetExportReservationTableID(): Integer
     begin
         exit(0);
+    end;
+
+    /// <summary>
+    /// Takes the export reservation of the current company over for the current session, from the session that
+    /// handed it over. Commit to make the take-over visible.
+    /// </summary>
+    /// <returns>False when the reservation is no longer the one handed over, e.g. because the export was stopped.</returns>
+    [InherentPermissions(PermissionObjectType::TableData, Database::"ADLSE Current Session", 'rm')]
+    internal procedure TakeOverExportReservation(HandedOverReservation: Record "ADLSE Current Session"): Boolean
+    var
+        ADLSECurrentSession: Record "ADLSE Current Session";
+    begin
+        ADLSECurrentSession.ReadIsolation := IsolationLevel::UpdLock;
+        if not ADLSECurrentSession.Get(GetExportReservationTableID(), CompanyName()) then
+            exit(false);
+        if (ADLSECurrentSession.SystemId <> HandedOverReservation.SystemId) or
+           (ADLSECurrentSession."Session ID" <> HandedOverReservation."Session ID") or
+           (ADLSECurrentSession."Session Unique ID" <> HandedOverReservation."Session Unique ID")
+        then
+            exit(false);
+
+        ADLSECurrentSession."Session ID" := SessionId();
+        ADLSECurrentSession."Session Unique ID" := GetActiveSessionIDForSession(SessionId());
+        ADLSECurrentSession."Refreshed At" := CurrentDateTime();
+        exit(ADLSECurrentSession.Modify(false));
     end;
 
     /// <summary>Checks whether the current session still holds the export reservation of the current company.</summary>
@@ -254,6 +321,7 @@ table 11007160 "ADLSE Current Session"
             exit(true);
         // The active sessions do not reliably include a web service session that is still running, e.g. one handled by
         // another server instance. Starting an export takes seconds, so a recent export reservation is still in use.
+        // A reservation counts from its last change: taking it over or refreshing it while starting the table exports.
         exit(IsRecentExportReservation());
     end;
 
@@ -264,7 +332,7 @@ table 11007160 "ADLSE Current Session"
         if Rec."Table ID" <> GetExportReservationTableID() then
             exit(false);
         ReservationValidityMs := 15 * 60 * 1000;
-        exit((CurrentDateTime() - Rec.SystemCreatedAt) < ReservationValidityMs);
+        exit((CurrentDateTime() - Rec.SystemModifiedAt) < ReservationValidityMs);
     end;
 
     local procedure IsListedAsActiveSession(): Boolean
