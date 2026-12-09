@@ -882,6 +882,48 @@ codeunit 85571 "ADLSE Session Manager Tests"
         ADLSECurrentSession.ReleaseExport();
     end;
 
+    [Test]
+    procedure TestStartPendingExport_DisabledTableFailsQueuedRun()
+    var
+        ADLSERun: Record "ADLSE Run";
+        ADLSESessionManager: Codeunit "ADLSE Session Manager";
+    begin
+        // [SCENARIO] A queued table that was disabled meanwhile is not exported, and its queued run is failed
+        // [GIVEN] A disabled table with a queued run
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        ADLSELibrarybc2adls.CreateAdlseSetup("Storage Type"::"Azure Data Lake");
+        InsertDisabledTable(Database::"Reason Code");
+        DeleteRuns(Database::"Reason Code");
+        ADLSERun.RegisterQueued(Database::"Reason Code");
+
+        // [WHEN] The table is started from the queue
+        // [THEN] No export session is started and the run is failed
+        LibraryAssert.IsFalse(ADLSESessionManager.StartPendingExport(Database::"Reason Code", false, 0), 'A disabled table should not be started');
+        VerifyLastRun(Database::"Reason Code", "ADLSE Run State"::Failed, 'The export was queued, but the table has been disabled.');
+    end;
+
+    [Test]
+    procedure TestStartExport_DisabledTableIsSkipped()
+    var
+        ADLSERun: Record "ADLSE Run";
+        ADLSESessionManager: Codeunit "ADLSE Session Manager";
+    begin
+        // [SCENARIO] A table that is disabled before the export reaches it gets no run and no export session
+        // [GIVEN] A disabled table whose last run failed, so its export would be forced
+        Initialize();
+        ADLSELibrarybc2adls.CleanUp();
+        ADLSELibrarybc2adls.CreateAdlseSetup("Storage Type"::"Azure Data Lake");
+        InsertDisabledTable(Database::"Reason Code");
+        DeleteRuns(Database::"Reason Code");
+        ADLSERun.RegisterFailed(Database::"Reason Code", 'Earlier error', true);
+
+        // [WHEN] The export of the table is started
+        // [THEN] No export session is started and the failed run is kept as the last run
+        LibraryAssert.IsFalse(ADLSESessionManager.StartExport(Database::"Reason Code", false), 'A disabled table should not be started');
+        VerifyLastRun(Database::"Reason Code", "ADLSE Run State"::Failed, 'Earlier error');
+    end;
+
     local procedure CreateValidSetup()
     var
         ADLSESetup: Record "ADLSE Setup";
@@ -910,6 +952,18 @@ codeunit 85571 "ADLSE Session Manager Tests"
         ADLSECurrentSession."Session ID" := 2147483000;
         ADLSECurrentSession."Session Unique ID" := CreateGuid();
         ADLSECurrentSession.Insert(false);
+    end;
+
+    local procedure InsertDisabledTable(TableID: Integer)
+    var
+        ADLSETable: Record "ADLSE Table";
+    begin
+        if ADLSETable.Get(TableID) then
+            ADLSETable.Delete(false);
+        ADLSETable.Init();
+        ADLSETable."Table ID" := TableID;
+        ADLSETable.Enabled := false;
+        ADLSETable.Insert(false);
     end;
 
     local procedure DeleteRuns(TableID: Integer)

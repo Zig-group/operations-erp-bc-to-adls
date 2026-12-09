@@ -1208,6 +1208,11 @@
           <note from="Developer" annotates="general" priority="2">%1 = number of attempts</note>
           <note from="Xliff Generator" annotates="general" priority="3">Codeunit ADLSE Session Manager - NamedType CouldNotStartSessionErr</note>
         </trans-unit>
+        <trans-unit id="Codeunit 3133239958 - NamedType 1978757965" size-unit="char" translate="yes" xml:space="preserve">
+          <source>The export was queued, but the table has been disabled.</source>
+          <note from="Developer" annotates="general" priority="2"></note>
+          <note from="Xliff Generator" annotates="general" priority="3">Codeunit ADLSE Session Manager - NamedType TableDisabledErr</note>
+        </trans-unit>
         <trans-unit id="Codeunit 3133239958 - NamedType 2543695797" size-unit="char" translate="yes" xml:space="preserve">
           <source>The export was queued, but the table is no longer configured for export.</source>
           <note from="Developer" annotates="general" priority="2"></note>
