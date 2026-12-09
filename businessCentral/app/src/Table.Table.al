@@ -240,8 +240,13 @@ table 11007171 "ADLSE Table"
 
     internal procedure CheckNotExporting()
     var
+        LockedADLSETable: Record "ADLSE Table";
         ADLSEUtil: Codeunit "ADLSE Util";
     begin
+        // Lock the table before reading the run, the same order as starting an export, so a concurrent
+        // start either sees this change or has already registered its run.
+        LockedADLSETable.ReadIsolation := IsolationLevel::UpdLock;
+        if LockedADLSETable.Get(Rec."Table ID") then;
         if GetLastRunState() = "ADLSE Run State"::InProcess then
             Error(TableExportingDataErr, ADLSEUtil.GetTableCaption(Rec."Table ID"));
     end;

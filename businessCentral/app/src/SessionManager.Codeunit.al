@@ -54,7 +54,9 @@ codeunit 11007173 "ADLSE Session Manager"
         SessionTimeout: Duration;
     begin
         if ForceExport or DataChangesExist(TableID) then begin
-            SelectLatestVersion(Database::"ADLSE Table");
+            // Lock the table until the run is registered, so that disabling the table and starting its export
+            // cannot both succeed. CheckNotExporting locks the same record before it reads the run.
+            ADLSETable.ReadIsolation := IsolationLevel::UpdLock;
             if not ADLSETable.Get(TableID) then begin
                 if ExportWasPending then
                     ADLSERun.RegisterFailed(TableID, TableNoLongerConfiguredErr, false);
