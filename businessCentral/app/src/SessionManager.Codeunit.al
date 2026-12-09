@@ -13,6 +13,7 @@ codeunit 11007173 "ADLSE Session Manager"
         ConcatendatedStringLbl: Label '%1,%2', Locked = true;
         CouldNotStartSessionErr: Label 'The export was queued, but no background session could be started for it after %1 attempts. It will be retried with the next export.', Comment = '%1 = number of attempts';
         TableNoLongerConfiguredErr: Label 'The export was queued, but the table is no longer configured for export.';
+        TableDisabledErr: Label 'The export was queued, but the table has been disabled.';
         CouldNotStartPendingTableErr: Label 'The export was queued, but its export session could not be started after %1 attempts. It will be retried with the next export. Last error: %2', Comment = '%1 = number of attempts, %2 = error text';
 
     /// <summary>Clears the pending tables queue of the current company.</summary>
@@ -53,9 +54,22 @@ codeunit 11007173 "ADLSE Session Manager"
         SessionTimeout: Duration;
     begin
         if ForceExport or DataChangesExist(TableID) then begin
+            SelectLatestVersion(Database::"ADLSE Table");
             if not ADLSETable.Get(TableID) then begin
                 if ExportWasPending then
                     ADLSERun.RegisterFailed(TableID, TableNoLongerConfiguredErr, false);
+                exit;
+            end;
+
+            // The table can be disabled after the export started, until its run is registered as in process.
+            if not ADLSETable.Enabled then begin
+                if ExportWasPending then
+                    ADLSERun.RegisterFailed(TableID, TableDisabledErr, false);
+                if EmitTelemetry then begin
+                    CustomDimensions.Add('Entity', ADLSEUtil.GetTableCaption(TableID));
+                    CustomDimensions.Add('ExportWasPending', Format(ExportWasPending));
+                    ADLSEExecution.Log('ADLSE-067', 'The table was disabled before its export started. The table is skipped.', Verbosity::Normal, CustomDimensions);
+                end;
                 exit;
             end;
 
